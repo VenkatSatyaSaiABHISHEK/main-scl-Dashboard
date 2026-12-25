@@ -34,13 +34,63 @@ import {
   WeatherCard,
 } from './components/SensorCards';
 
+const FALLBACK_LIVE_BLOCKS: SensorBlockConfig[] = [
+  {
+    id: 'air',
+    label: 'Air Quality',
+    mode: 'live',
+    api_url: 'https://air.kietscl.tech/api/r/d9cb957b7cc6f6c02b43138bbef689466dc2104595c119c6',
+    website_url: 'https://air.kietscl.tech',
+    last_payload: null,
+    last_fetched_at: null,
+  },
+  {
+    id: 'water',
+    label: 'Water Tank',
+    mode: 'demo',
+    api_url: '',
+    website_url: '',
+    last_payload: null,
+    last_fetched_at: null,
+  },
+  {
+    id: 'rainwater',
+    label: 'Rainwater',
+    mode: 'demo',
+    api_url: '',
+    website_url: '',
+    last_payload: null,
+    last_fetched_at: null,
+  },
+  {
+    id: 'solar',
+    label: 'Solar Grid',
+    mode: 'demo',
+    api_url: '',
+    website_url: '',
+    last_payload: null,
+    last_fetched_at: null,
+  },
+  {
+    id: 'weather',
+    label: 'Weather',
+    mode: 'live',
+    api_url:
+      'https://api.open-meteo.com/v1/forecast?latitude=16.9891&longitude=82.2475&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,surface_pressure,wind_speed_10m,wind_direction_10m,precipitation&hourly=uv_index&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=Asia%2FKolkata&forecast_days=3',
+    website_url: 'https://open-meteo.com/',
+    last_payload: null,
+    last_fetched_at: null,
+  },
+];
+
 export function App() {
   const [scenario, setScenario] = useState<CampusScenario>('optimal');
   const [telemetry, setTelemetry] = useState<CampusTelemetry>(() =>
     createTelemetrySnapshot('optimal')
   );
-  const [blocks, setBlocks] = useState<SensorBlockConfig[]>([]);
-  const blocksRef = useRef<SensorBlockConfig[]>([]);
+  const [blocks, setBlocks] = useState<SensorBlockConfig[]>(FALLBACK_LIVE_BLOCKS);
+  const blocksRef = useRef<SensorBlockConfig[]>(FALLBACK_LIVE_BLOCKS);
+  const useDirectFetchRef = useRef(false);
   const [isCollegeViewOpen, setIsCollegeViewOpen] = useState(false);
   const [isIndexInfoOpen, setIsIndexInfoOpen] = useState(false);
   const [maintenanceTarget, setMaintenanceTarget] = useState<{
@@ -48,19 +98,23 @@ export function App() {
     description: string;
   } | null>(null);
 
-  // Load persisted blocks from SQLite on mount
+  // Load persisted blocks from local SQLite API, or fall back to direct browser fetch on Vercel
   const loadBlocks = useCallback(async () => {
     try {
       const res = await fetch('/api/blocks');
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const json = (await res.json()) as { blocks: SensorBlockConfig[] };
         const nextBlocks = json.blocks || [];
+        useDirectFetchRef.current = false;
         blocksRef.current = nextBlocks;
         setBlocks(nextBlocks);
+        return;
       }
     } catch {
-      // Fallback gracefully if API middleware is unavailable
+      // fall through to direct browser fetch
     }
+    useDirectFetchRef.current = true;
   }, []);
 
   useEffect(() => {
@@ -80,13 +134,36 @@ export function App() {
     return () => clearInterval(timer);
   }, [scenario]);
 
-  // Automatic steady 10s polling for all live API blocks (no manual refresh needed)
+  // Automatic steady 10s polling for all live API blocks (local SQLite proxy OR direct CORS fetch on Vercel)
   useEffect(() => {
     const pollAll = async () => {
       const liveBlocks = blocksRef.current.filter(
         (b) => b.mode === 'live' && b.api_url.trim()
       );
       if (liveBlocks.length === 0) return;
+
+      if (useDirectFetchRef.current) {
+        const updated = await Promise.all(
+          blocksRef.current.map(async (b) => {
+            if (b.mode !== 'live' || !b.api_url.trim()) return b;
+            try {
+              const res = await fetch(b.api_url);
+              if (!res.ok) return b;
+              const payload = (await res.json()) as Record<string, unknown>;
+              return {
+                ...b,
+                last_payload: payload,
+                last_fetched_at: new Date().toISOString(),
+              };
+            } catch {
+              return b;
+            }
+          })
+        );
+        blocksRef.current = updated;
+        setBlocks(updated);
+        return;
+      }
 
       await Promise.all(
         liveBlocks.map((b) =>
