@@ -26,6 +26,7 @@ import { applyBlockOverrides } from './data/apiMapper';
 import { CAMPUS_DOCK_LINKS, type DockItemConfig, type DockModuleId } from './config/campusConfig';
 import { LottieMascot } from './components/LottieMascot';
 import { AmbientOrbGauge } from './components/AmbientOrbGauge';
+import { DashboardSkeleton } from './components/DashboardSkeleton';
 import {
   AirQualityCard,
   RainwaterCard,
@@ -91,6 +92,7 @@ export function App() {
   const [blocks, setBlocks] = useState<SensorBlockConfig[]>(FALLBACK_LIVE_BLOCKS);
   const blocksRef = useRef<SensorBlockConfig[]>(FALLBACK_LIVE_BLOCKS);
   const useDirectFetchRef = useRef(false);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isCollegeViewOpen, setIsCollegeViewOpen] = useState(false);
   const [isIndexInfoOpen, setIsIndexInfoOpen] = useState(false);
   const [maintenanceTarget, setMaintenanceTarget] = useState<{
@@ -117,10 +119,6 @@ export function App() {
     useDirectFetchRef.current = true;
   }, []);
 
-  useEffect(() => {
-    loadBlocks();
-  }, [loadBlocks]);
-
   const handleScenarioChange = (next: CampusScenario) => {
     setScenario(next);
     setTelemetry(createTelemetrySnapshot(next));
@@ -136,11 +134,15 @@ export function App() {
 
   // Automatic steady 10s polling for all live API blocks (local SQLite proxy OR direct CORS fetch on Vercel)
   useEffect(() => {
+    let active = true;
     const pollAll = async () => {
       const liveBlocks = blocksRef.current.filter(
         (b) => b.mode === 'live' && b.api_url.trim()
       );
-      if (liveBlocks.length === 0) return;
+      if (liveBlocks.length === 0) {
+        if (active) setIsInitialLoading(false);
+        return;
+      }
 
       if (useDirectFetchRef.current) {
         const updated = await Promise.all(
@@ -161,7 +163,10 @@ export function App() {
           })
         );
         blocksRef.current = updated;
-        setBlocks(updated);
+        if (active) {
+          setBlocks(updated);
+          setIsInitialLoading(false);
+        }
         return;
       }
 
@@ -175,12 +180,22 @@ export function App() {
         )
       );
       await loadBlocks();
+      if (active) setIsInitialLoading(false);
     };
 
-    const initialTimer = setTimeout(pollAll, 800);
+    const init = async () => {
+      await loadBlocks();
+      await pollAll();
+    };
+
+    init();
+    const safetyTimer = setTimeout(() => {
+      if (active) setIsInitialLoading(false);
+    }, 2500);
     const intervalTimer = setInterval(pollAll, 10000);
     return () => {
-      clearTimeout(initialTimer);
+      active = false;
+      clearTimeout(safetyTimer);
       clearInterval(intervalTimer);
     };
   }, [loadBlocks]);
@@ -256,6 +271,10 @@ export function App() {
       </button>
     );
   };
+
+  if (isInitialLoading) {
+    return <DashboardSkeleton />;
+  }
 
   return (
     <div className="ambient-canvas min-h-screen lg:h-screen lg:overflow-hidden flex flex-col justify-between p-3.5 sm:p-5 xl:p-6 gap-3 xl:gap-4">

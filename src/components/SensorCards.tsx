@@ -26,9 +26,9 @@ const ComingSoonPill: React.FC = () => (
 );
 
 const NoDataPill: React.FC = () => (
-  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/12 text-amber-700">
+  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/12 text-amber-700 whitespace-nowrap">
     <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-    No data receiving right now
+    No data
   </span>
 );
 
